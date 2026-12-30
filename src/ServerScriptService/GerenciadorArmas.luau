@@ -22,14 +22,17 @@ local GerenciadorArmas = {}
 
 local armasAtivas = {}
 local jogadoresArmados = {}
-local ultimoGolpePorJogador = {}
-local COOLDOWN_GOLPE = 0.5
+
+-- ============================================================
+-- UTILITÁRIOS
+-- ============================================================
 
 local function escolherCelulasArma(quantidade)
 	local celulas = Dados.obterCelulasAbertas()
 	local escolhidas = {}
 	local posOcupadas = {}
 
+	-- Pega  posições dos jogadores online
 	local posJogadores = {}
 	for _, jogador in ipairs(Players:GetPlayers()) do
 		local char = jogador.Character
@@ -40,7 +43,8 @@ local function escolherCelulasArma(quantidade)
 			end
 		end
 	end
-	-- Escuta os golpes vindos dos clientes
+
+	-- Ordena células por proximidade aos jogadores (mais perto primeiro)
 	table.sort(celulas, function(a, b)
 		local distA, distB = math.huge, math.huge
 		for _, pos in ipairs(posJogadores) do
@@ -50,6 +54,7 @@ local function escolherCelulasArma(quantidade)
 		return distA < distB
 	end)	
 
+	-- Pega células entre 30 e 80 studs do jogador (nem no pé, nem longe demais)
 	for _, cel in ipairs(celulas) do
 		local distMin = math.huge
 		for _, pos in ipairs(posJogadores) do
@@ -65,6 +70,7 @@ local function escolherCelulasArma(quantidade)
 		end
 	end
 
+	-- Fallback: se não achou nada no raio, pega a mais próxima disponível
 	if #escolhidas == 0 then
 		for _, cel in ipairs(celulas) do
 			if Dados.posicaoEhValida(cel.posicao, posOcupadas, 8) then
@@ -77,6 +83,7 @@ local function escolherCelulasArma(quantidade)
 	return escolhidas
 end
 
+-- Retorna a arma disponivel mais proxima de uma posição
 local function armaMaisProxima(posicao)
 	local melhor = nil
 	local melhorDist = math.huge
@@ -94,8 +101,10 @@ local function armaMaisProxima(posicao)
 	return melhor
 end
 
+-- Atualiza a seta bussola para todos os jogadores
 local function atualizarSetas()
 	for _, jogador in ipairs(Players:GetPlayers()) do
+		-- Jogador armado não precisa de seta
 		if not jogadoresArmados[jogador.UserId] then
 			local char = jogador.Character
 			if char then
@@ -103,6 +112,8 @@ local function atualizarSetas()
 				if root then
 					local arma = armaMaisProxima(root.Position)
 					if arma then
+						-- Manda posição da arma mais próxima para o cliente
+						-- O cliente vai calcular a direção e mostrar a seta
 						eventoArma:FireClient(jogador, "seta", arma.posicao)
 					end
 				end
@@ -111,6 +122,43 @@ local function atualizarSetas()
 	end
 end
 
+local function criarToolEquipada(template)
+	local clone = template:Clone()
+	local tool
+
+	if clone:IsA("Tool") then
+		tool = clone
+	elseif clone:IsA("BasePart") then
+		tool = Instance.new("Tool")
+		tool.Name = clone.Name
+		clone.Name = "Handle"
+		clone.Parent = tool
+	else
+		tool = Instance.new("Tool")
+		tool.Name = clone.Name
+		for _, filho in ipairs(clone:GetChildren()) do
+			filho.Parent = tool
+		end
+		clone:Destroy()
+	end
+
+	-- Garante uma BasePart chamada "Handle" diretamente dentro da Tool
+	local handle = tool:FindFirstChild("Handle")
+	if not (handle and handle:IsA("BasePart")) then
+		for _, desc in ipairs(tool:GetDescendants()) do
+			if desc:IsA("BasePart") and desc.Name ~= "Detector" then
+				handle = desc
+				break
+			end
+		end
+	if not handle then
+		handle = tool:FindFirstAncestorWhichIsA("BasePart", true)
+	end
+	if handle then
+		handle.Name = "Handle"
+		handle.Parent = tool
+	end
+end
 --| ( Spawn das armas ) |--
 
 function GerenciadorArmas.spawnar()
@@ -251,21 +299,29 @@ function GerenciadorArmas.desarmarJogador(jogador)
 	eventoArma:FireClient(jogador, "armado", false)
 end
 
+-- ============================================================
+-- REGISTRAR GOLPE NO PERSEGUIDOR
+-- ============================================================
+
 local SOM_IMPACTO_ID = "rbxassetid://96948863449692"
 
-function GerenciadorArmas.registrarGolpe(jogador)
+function GerenciadorArmas.registrarGolpe(jogador, perseguidor)
+	-- 1. Verifica se o jogador está armado
 	if not jogadoresArmados[jogador.UserId] then return end
 
 	local char = jogador.Character
 	local root = char:FindFirstChild("HumanoidRootPart")
 	local rootPers = perseguidor and perseguidor:FindFirstChild("HumanoidRootPart")
 
-	if not root then return end
+	-- 2. Valida as posições
+	if not root or not rootPers then return end
 	if (root.Position - rootPers.Position).Magnitude > 20 then return end
 
+	-- 3. Verifica se o perseguidor ainda está vivo
 	local hum = perseguidor:FindFirstChildOfClass("Humanoid")
 	if not hum or hum.Health <= 0 then return end
 
+	-- 4. Consulta os golpes letais do hambúrger
 	local golpesLetais = jogador:GetAttribute("GolpesLetais") or 0
 	local dano
 
@@ -276,9 +332,11 @@ function GerenciadorArmas.registrarGolpe(jogador)
 		dano = hum.MaxHealth / DadosPers.GOLPES_PARA_MATAR
 	end
 
+	-- 5. Aplica o dano
 	hum.Health = math.max(0, hum.Health - dano)
 
-	if SOM_IMPACTO_ID then
+	-- 6. Som de impacto (Toca no jogador para não cortar se o inimigo morrer no 4º golpe)
+	if SOM_IMPACTO_ID ~= "" then
 		local som = Instance.new("Sound")
 		som.SoundId = SOM_IMPACTO_ID
 		som.Volume = 0.8
@@ -289,9 +347,11 @@ function GerenciadorArmas.registrarGolpe(jogador)
 		task.delay(2, function() if som.Parent then som:Destroy() end end)
 	end
 
+	-- 7. Atualiza a barra de vida
 	local vidaRestante = hum.Health / hum.MaxHealth
 	eventoArma:FireClient(jogador, "danoPerseguidor", vidaRestante)
 
+	-- 8. Registra a morte ou aplica flash + empurrão se ainda estiver vivo
 	if hum.Health <= 0 then
 		DadosPers.perseguidoresMortos += 1
 		eventoPontos:FireAllClients(
@@ -300,10 +360,11 @@ function GerenciadorArmas.registrarGolpe(jogador)
 		)
 		perseguidor:Destroy()
 	else
+		-- Flash vermelho / branco rapido no inimigo
 		local flashAntigo = perseguidor:FindFirstChild("FlashDano")
 		if flashAntigo then flashAntigo:Destroy() end
 
-		local flash = Instance.new("HighLight")
+		local flash = Instance.new("Highlight")
 		flash.Name = "FlashDano"
 		flash.FillColor = Color3.fromRGB(255, 60, 60)
 		flash.FillTransparency = 0.25
@@ -315,6 +376,7 @@ function GerenciadorArmas.registrarGolpe(jogador)
 			if flash and flash.Parent then flash:Destroy() end
 		end)
 
+		-- Empurrão (knockback) só na horizontal
 		local direcao = (rootPers.Position - root.Position) * Vector3.new(1, 0, 1)
 		if direcao.Magnitude > 0.05 then
 			direcao = direcao.Unit
@@ -337,6 +399,10 @@ function GerenciadorArmas.registrarGolpe(jogador)
 	end
 end
 
+-- ============================================================
+-- REMOVER ARMAS (fim da onda)
+-- ============================================================
+
 function GerenciadorArmas.remover()
 	for userId in pairs(jogadoresArmados) do
 		local jogador = Players:GetPlayerByUserId(userId)
@@ -357,6 +423,10 @@ function GerenciadorArmas.remover()
 		eventoArma:FireClient(jogador, "removerSeta", true)
 	end
 end
+
+-- ============================================================
+-- VERIFICA SE JOGADOR ESTÁ ARMADO (usado pelo GerenciadorPerseguidores)
+-- ============================================================
 
 function GerenciadorArmas.estaArmado(userId)
 	return jogadoresArmados[userId] == true
