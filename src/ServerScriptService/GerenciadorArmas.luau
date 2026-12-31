@@ -52,7 +52,7 @@ local function escolherCelulasArma(quantidade)
 			distB = math.min(distB, (b.posicao - pos).Magnitude)
 		end
 		return distA < distB
-	end)	
+	end)
 
 	-- Pega células entre 30 e 80 studs do jogador (nem no pé, nem longe demais)
 	for _, cel in ipairs(celulas) do
@@ -65,7 +65,9 @@ local function escolherCelulasArma(quantidade)
 			if Dados.posicaoEhValida(cel.posicao, posOcupadas, 8) then
 				table.insert(escolhidas, cel)
 				table.insert(posOcupadas, cel.posicao)
-				if #escolhidas >= quantidade then break end
+				if #escolhidas >= quantidade then
+					break
+				end
 			end
 		end
 	end
@@ -75,10 +77,12 @@ local function escolherCelulasArma(quantidade)
 		for _, cel in ipairs(celulas) do
 			if Dados.posicaoEhValida(cel.posicao, posOcupadas, 8) then
 				table.insert(escolhidas, cel)
-				if #escolhidas >= quantidade then break end
+				if #escolhidas >= quantidade then
+					break
+				end
 			end
 		end
-	end	
+	end
 
 	return escolhidas
 end
@@ -151,15 +155,39 @@ local function criarToolEquipada(template)
 				break
 			end
 		end
-	if not handle then
-		handle = tool:FindFirstAncestorWhichIsA("BasePart", true)
+		if not handle then
+			handle = tool:FindFirstAncestorWhichIsA("BasePart", true)
+		end
+		if handle then
+			handle.Name = "Handle"
+			handle.Parent = tool
+		end
 	end
+
+	tool.RequiresHandle = (handle ~= nil)
+	tool.CanBeDropped = false
+
 	if handle then
-		handle.Name = "Handle"
-		handle.Parent = tool
+		for _, parte in ipairs(tool:GetDescendants()) do
+			if parte:IsA("BasePart") then
+				parte.Anchored = false
+				parte.CanCollide = false
+				parte.Massless = true
+				if parte ~= handle then
+					local weld = Instance.new("WeldConstraint")
+					weld.Part0 = handle
+					weld.Part1 = parte
+					weld.Parent = handle
+				end
+			end
+		end
 	end
+
+	tool.Grip = CFrame.new(0, 0, -2.5) * CFrame.Angles(math.rad(95), 0, 0)
+
+	return tool
 end
---| ( Spawn das armas ) |--
+	--| ( Spawn das armas ) |--
 
 function GerenciadorArmas.spawnar()
 	while Dados.grid == nil do
@@ -168,7 +196,11 @@ function GerenciadorArmas.spawnar()
 
 	local template = ReplicatedStorage:FindFirstChild(DadosPers.NOME_MODEL_ARMA)
 	if not template then
-		warn("[Arma] ou como pode se chamar " .. DadosPers.NOME_MODEL_ARMA .. " esta perdido. ultimo encontrado em ReplicatedStorage. se tiver alguma informação. abre esse codigo.")
+		warn(
+			"[Arma] ou como pode se chamar "
+				.. DadosPers.NOME_MODEL_ARMA
+				.. " esta perdido. ultimo encontrado em ReplicatedStorage. se tiver alguma informação. abre esse codigo."
+		)
 		return
 	end
 
@@ -192,17 +224,11 @@ function GerenciadorArmas.spawnar()
 			end
 		end
 
-		if not clone.PrimaryPart then
-			clone.PrimaryPart = clone:FindFirstChild("Detector")
-			or clone:FindFirstChildWhichIsA("BasePart")
-			or clone:FindFirstChild("Handle")
-		end
-
 		clone.Parent = pasta
 
 		if clone.PrimaryPart then
 			clone:PivotTo(CFrame.new(cel.posicao))
-
+			-- Garante que a espada fique suspensa/visivel sem despencar no abismo
 			for _, parte in ipairs(clone:GetDescendants()) do
 				if parte:IsA("BasePart") then
 					parte.Anchored = true
@@ -217,29 +243,28 @@ function GerenciadorArmas.spawnar()
 				parte.Material = Enum.Material.Neon
 			end
 		end
-		
+
 		-- ── DEBUG: esfera vermelha marca a posição da célula ──
 		local debug = Instance.new("Part")
-		debug.Name        = "DEBUG_ArmaPos"
-		debug.Size        = Vector3.new(2, 2, 2)
-		debug.Position    = cel.posicao
-		debug.BrickColor  = BrickColor.new("Bright red")
-		debug.Anchored    = true
-		debug.CanCollide  = false
-		debug.Material    = Enum.Material.Neon
-		debug.Parent      = workspace
+		debug.Name = "DEBUG_ArmaPos"
+		debug.Size = Vector3.new(2, 2, 2)
+		debug.Position = cel.posicao
+		debug.BrickColor = BrickColor.new("Bright red")
+		debug.Anchored = true
+		debug.CanCollide = false
+		debug.Material = Enum.Material.Neon
+		debug.Parent = workspace
 
 		local entrada = { model = clone, posicao = cel.posicao, ocupada = false }
 		table.insert(armasAtivas, entrada)
 
-		clone.PrimaryPart = clone.PrimaryPart or clone:FindFirstChildOfClass("BasePart")
-		if clone.PrimaryPart then
+		if clone.PrimaryPart then 
 			clone.PrimaryPart.Touched:Connect(function(outraParte)
 				local personagem = outraParte.Parent
 				local jogador = Players:GetPlayerFromCharacter(personagem)
-				if not jogador then return end
+				if not jogador then	return end
 				if jogadoresArmados[jogador.UserId] then return end
-				if entrada.ocupada then return end
+				if entrada.ocupada then	return end
 
 				local humanoid = personagem:FindFirstChildOfClass("Humanoid")
 				if not humanoid then return end
@@ -247,10 +272,12 @@ function GerenciadorArmas.spawnar()
 				entrada.ocupada = true
 				jogadoresArmados[jogador.UserId] = true
 
-				local toolJogador = template:Clone()
+			-- Cria a versão FUNCIONAL da espada (scripts ativos) pro jogador
+			local toolJogador = criarToolEquipada(template)
 				toolJogador.Parent = jogador.Backpack
 				humanoid:EquipTool(toolJogador)
-
+				
+				-- Limpa a espada se o jogador morrer com ela equipada
 				local conexaoMorte
 				conexaoMorte = humanoid.Died:Connect(function()
 					GerenciadorArmas.desarmarJogador(jogador)
@@ -258,7 +285,6 @@ function GerenciadorArmas.spawnar()
 
 				eventoArma:FireClient(jogador, "armado", true)
 				clone:Destroy()
-				print("[Armas] " .. jogador.Name .. " roubou uma arma no chão eu acho")
 			end)
 		end
 	end
@@ -282,8 +308,6 @@ function GerenciadorArmas.spawnar()
 			task.wait(0.5)
 		end
 	end)
-
-	print("[Armas] " .. #armasAtivas .. " armas criadas pelo o ar foi feito pelo ar que criou o ar que fez o ar que criou o ar que fez o ar que criou o ar que fez o ar que criou o ar e fez o ar.")
 end
 
 function GerenciadorArmas.desarmarJogador(jogador)
@@ -307,19 +331,27 @@ local SOM_IMPACTO_ID = "rbxassetid://96948863449692"
 
 function GerenciadorArmas.registrarGolpe(jogador, perseguidor)
 	-- 1. Verifica se o jogador está armado
-	if not jogadoresArmados[jogador.UserId] then return end
+	if not jogadoresArmados[jogador.UserId] then
+		return
+	end
 
 	local char = jogador.Character
 	local root = char:FindFirstChild("HumanoidRootPart")
 	local rootPers = perseguidor and perseguidor:FindFirstChild("HumanoidRootPart")
 
 	-- 2. Valida as posições
-	if not root or not rootPers then return end
-	if (root.Position - rootPers.Position).Magnitude > 20 then return end
+	if not root or not rootPers then
+		return
+	end
+	if (root.Position - rootPers.Position).Magnitude > 20 then
+		return
+	end
 
 	-- 3. Verifica se o perseguidor ainda está vivo
 	local hum = perseguidor:FindFirstChildOfClass("Humanoid")
-	if not hum or hum.Health <= 0 then return end
+	if not hum or hum.Health <= 0 then
+		return
+	end
 
 	-- 4. Consulta os golpes letais do hambúrger
 	local golpesLetais = jogador:GetAttribute("GolpesLetais") or 0
@@ -343,8 +375,14 @@ function GerenciadorArmas.registrarGolpe(jogador, perseguidor)
 		som.PlaybackSpeed = math.random(95, 110) / 100
 		som.Parent = root
 		som:Play()
-		som.Ended:Connect(function() som:Destroy() end)
-		task.delay(2, function() if som.Parent then som:Destroy() end end)
+		som.Ended:Connect(function()
+			som:Destroy()
+		end)
+		task.delay(2, function()
+			if som.Parent then
+				som:Destroy()
+			end
+		end)
 	end
 
 	-- 7. Atualiza a barra de vida
@@ -354,15 +392,14 @@ function GerenciadorArmas.registrarGolpe(jogador, perseguidor)
 	-- 8. Registra a morte ou aplica flash + empurrão se ainda estiver vivo
 	if hum.Health <= 0 then
 		DadosPers.perseguidoresMortos += 1
-		eventoPontos:FireAllClients(
-			DadosPers.perseguidoresMortos,
-			jogador.Name
-		)
+		eventoPontos:FireAllClients(DadosPers.perseguidoresMortos, jogador.Name)
 		perseguidor:Destroy()
 	else
 		-- Flash vermelho / branco rapido no inimigo
 		local flashAntigo = perseguidor:FindFirstChild("FlashDano")
-		if flashAntigo then flashAntigo:Destroy() end
+		if flashAntigo then
+			flashAntigo:Destroy()
+		end
 
 		local flash = Instance.new("Highlight")
 		flash.Name = "FlashDano"
@@ -373,7 +410,9 @@ function GerenciadorArmas.registrarGolpe(jogador, perseguidor)
 		flash.Parent = perseguidor
 
 		task.delay(0.14, function()
-			if flash and flash.Parent then flash:Destroy() end
+			if flash and flash.Parent then
+				flash:Destroy()
+			end
 		end)
 
 		-- Empurrão (knockback) só na horizontal
@@ -392,8 +431,12 @@ function GerenciadorArmas.registrarGolpe(jogador, perseguidor)
 			lv.Parent = rootPers
 
 			task.delay(0.14, function()
-				if lv and lv.Parent then lv:Destroy() end
-				if att and att.Parent then att:Destroy() end
+				if lv and lv.Parent then
+					lv:Destroy()
+				end
+				if att and att.Parent then
+					att:Destroy()
+				end
 			end)
 		end
 	end
@@ -410,15 +453,14 @@ function GerenciadorArmas.remover()
 			GerenciadorArmas.desarmarJogador(jogador)
 		end
 	end
-	
+
 	local pasta = workspace:FindFirstChild("ArmasAtivas")
 	if pasta then
 		pasta:Destroy()
 	end
 	armasAtivas = {}
 	jogadoresArmados = {}
-	ultimoGolpePorJogador = {}
-	
+
 	for _, jogador in ipairs(Players:GetPlayers()) do
 		eventoArma:FireClient(jogador, "removerSeta", true)
 	end
